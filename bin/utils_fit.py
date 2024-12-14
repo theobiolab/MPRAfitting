@@ -103,8 +103,11 @@ def error_parset_avbinding_celltypedifbyx(individual,S_max=1,coop=False,rates_af
             ax=None
             ax2=None
         data_for_condition=inputs_outputs[c] #contains the list of data for each number of repeats for that condition
-        TFconc=ar[idxs_conditions[c]:idxs_conditions[c+1]] #this is the TF concentration
-        occupancy_pars=np.concatenate((global_occupancy_pars,TFconc))
+        if nconditions>1:
+            TFconc=ar[idxs_conditions[c]:idxs_conditions[c+1]] #this is the TF concentration
+            occupancy_pars=np.concatenate((global_occupancy_pars,TFconc))
+        else:
+            occupancy_pars=global_occupancy_pars #if only a single condition, absorb TFconc into Kmax so less parameters to fit
         TFcyclepars=globalTFcyclepars
         #print("TFcyclepars", TFcyclepars)
         for nr_dataset in data_for_condition:
@@ -461,11 +464,14 @@ def dataframe_from_bestpars(ar,inputs_outputs=None,fifunctions=None,logfcfunctio
     globalTFcyclepars=ar[idx2:idx3]
     dfs=[]
     for c,data_for_condition in enumerate(inputs_outputs):#contains the list of data for each number of repeats for that condition
-        TFconc=ar[idxs_conditions[c]:idxs_conditions[c+1]] #this is the TF concentration
-        occupancy_pars=np.concatenate((global_occupancy_pars,TFconc))
+        if idxs_conditions:
+            TFconc=ar[idxs_conditions[c]:idxs_conditions[c+1]] #this is the TF concentration
+            occupancy_pars=np.concatenate((global_occupancy_pars,TFconc))
+        else:
+            occupancy_pars=global_occupancy_pars
         TFcyclepars=globalTFcyclepars
         data_andfit_info=[]
-        for nr_dataset in data_for_condition: #for each repeat
+        for nr_dataset in data_for_condition: #for each number of sites
             input_, output_, ip, condition=nr_dataset
             orientation, spacer, nrepeats, celltype=condition
             fifunction=fifunctions[nrepeats]
