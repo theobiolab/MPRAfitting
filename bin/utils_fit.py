@@ -14,14 +14,38 @@ from scipy.optimize import minimize
 
 
 def get_parsetnames(rates_affected=None,nconditions=1):
+
     nk=len(rates_affected)
+    parsetnames=["K_max","lambda_K","k_1", "k_m1", "k_2","k_3"]
     idx1=2 #number of occupancy pars: K_max, lambda_K
     idx2=idx1+4 #idx1+number of globalcyclepars "k_1", "k_m1", "k_2","k_3"
     idx3=idx2+3*len(rates_affected) 
 
     last_idx=idx3
     idxs_conditions=[last_idx]
-    parsetnames=["K_max","lambda_K","k_1", "k_m1", "k_2","k_3"]
+    
+    for rate in range(nk):
+        parsetnames.extend(["K_r%d"%rate, "n_r%d"%rate, "fc_r%d"%rate])
+    for c in range(nconditions): #emulate the spacing effect as a change in effective concentration
+        nlambdascondition=1
+        idxs_conditions.append(last_idx+nlambdascondition)
+        last_idx+=nlambdascondition
+        #for site in range(1,max(nrepeats_data_list)+1):
+        parsetnames.extend(["x_c%d"%c])
+    idxs=[idx1,idx2,idx3,idxs_conditions]
+    return [parsetnames, idxs]
+
+
+
+def get_parsetnames_affinitiesdirect(naffinities=None,rates_affected=None,nconditions=1):
+    nk=len(rates_affected)
+    idx1=naffinities-1 #number of occupancy pars: lowest affinity is 1 so it is not a parameter. The others are log fold increases in affinity. 
+    idx2=idx1+4 #idx1+number of globalcyclepars "k_1", "k_m1", "k_2","k_3"
+    idx3=idx2+3*len(rates_affected) 
+
+    last_idx=idx3
+    idxs_conditions=[last_idx]
+    parsetnames=["Kaf%d"%i for i in range(1,naffinities)]+["k_1", "k_m1", "k_2","k_3"]
     for rate in range(nk):
         parsetnames.extend(["K_r%d"%rate, "n_r%d"%rate, "fc_r%d"%rate])
     for c in range(nconditions): #emulate the spacing effect as a change in effective concentration
@@ -35,22 +59,28 @@ def get_parsetnames(rates_affected=None,nconditions=1):
 
 #evaluate_parset_avbinding
 def get_meanabserrorperaffinity_avbinding(input_, output_, occupancy_pars, globalcyclepars, TFcyclepars, rates_affected=[0],
-                    fifunction=None,logfcfunction=None, coop=False, S_max=1,plot=False, input_toplot=None,ax=None,ax2=None,color="k"):
+                    fifunction=None,logfcfunction=None, coop=False, S_max=1,plot=False, input_toplot=None,ax=None,ax2=None,color="k",individualerror=False):
     #input_ is a 2D array: each row corresponds to a sequence, each column has the affinity of one of the sites. Rows should differ in affinity of sites
     #output_ is a 1D array: values corresponding to log fold change of expression for the sequences in input_
     #input_toplot: affinitynum values to use when plotting affinity and output
     
     E=0 #Error
+    if individualerror:
+        Elist=[]
     npoints=len(input_)
     all_outputs=[]
     all_fi=[]
+    #range_=max(output_)-min(output_)
     for i in range(npoints):
         fi=fifunction(pars=occupancy_pars,S_i=input_[i],S_max=S_max,coop=coop,output="avbinding") #returns average number of bound molecules on DNA
         #fi=np.sum(fi)
         #print("input", input_[i], fi)
         output=logfcfunction(globalpars=globalcyclepars,TFpars=TFcyclepars,avbinding=fi,rates_affected=rates_affected)
         #print(i,output)
-        E+=np.abs(output-output_[i])
+        error_i=np.abs(output-output_[i]) #/range_
+        E+=error_i
+        if individualerror:
+            Elist.append(error_i) #individual error normalised to each range
         all_outputs.append(output)
         all_fi.append(fi)
     if plot:
@@ -72,13 +102,16 @@ def get_meanabserrorperaffinity_avbinding(input_, output_, occupancy_pars, globa
                     
             
     E=E/npoints #mean absolute error of log fold change
+
+    if individualerror:
+        E=E+np.max(Elist)
     return E
 
 #convert to (E,) for fitness
 #fitness_parset_avbinding_celltypedifbyx
 def error_parset_avbinding_celltypedifbyx(individual,S_max=1,coop=False,rates_affected=[],logfcfunction=None, evaluate_parset=None,fifunctions={},
                    inputs_outputs=[], nconditions=0, means=[],
-                   idx1=0, idx2=0, idx3=0, idxs_conditions=[],plot=False,plotparset=False,nrow=1,ncol=1,parsetnames=[],outerror="inverse"):
+                   idx1=0, idx2=0, idx3=0, idxs_conditions=[],plot=False,plotparset=False,nrow=1,ncol=1,parsetnames=[],outerror="inverse",individualerror=False):
     ar=np.asarray(individual)
     global_occupancy_pars=ar[0:idx1] #note that now the TF concentration is for each condition, because conditions correspond to celltypes
     globalcyclepars=ar[idx1:idx2]
@@ -134,7 +167,7 @@ def error_parset_avbinding_celltypedifbyx(individual,S_max=1,coop=False,rates_af
             else:
                 raise ValueError("Wrong nrepeats")
             error=evaluate_parset(input_,output_,occupancy_pars, globalcyclepars, TFcyclepars,fifunction=fifunction,logfcfunction=logfcfunction,
-                                  coop=coop,rates_affected=rates_affected,S_max=S_max,plot=plot,input_toplot=ip,ax=ax,ax2=ax2,color=color)
+                                  coop=coop,rates_affected=rates_affected,S_max=S_max,plot=plot,input_toplot=ip,ax=ax,ax2=ax2,color=color,individualerror=individualerror)
             if len(means)==nconditions:
                 mean_trend=means[c]
                 ax.plot(ip,mean_trend,color="lightgray",linewidth=3)
@@ -316,8 +349,8 @@ def myES(pop,tools,toolbox,lambda_=10,checkboundsfunc=None,ngen=1,niters_inject=
     return population, logbook
 
 def run_genetic(bounds=None,POPULATION_SIZE=10,MAX_GENERATIONS=10, 
-              P_CROSSOVER=0.1, P_MUTATION=0.1,MUTSIGMA=1,INDPB=0.25,HALL_OF_FAME_SIZE = 10,fitnessfunc=None,  
-              plot_fitness_evo=True, plotintermediates=True, plotbest=True, printbest=True,plotbestfunc=None,seeds=None):
+              P_CROSSOVER=0.1, P_MUTATION=0.1,MUTSIGMA=1,INDPB=0.25,HALL_OF_FAME_SIZE = 10,fitnessfunc=None,  TOURNSIZE=3,
+              plot_fitness_evo=True, plotintermediates=True, plotbest=True, printbest=True,plotbestfunc=None,seeds=None, cxbin=False,etacxbin=0):
     """fitnessfunc is in fact a function to be minimized"""
     
     def checkBounds(a):
@@ -366,12 +399,15 @@ def run_genetic(bounds=None,POPULATION_SIZE=10,MAX_GENERATIONS=10,
     toolbox.register("individualCreator", tools.initCycle, creator.Individual,tuple(list_rand),n=1)
     #toolbox.register("individualCreator", tools.initRepeat, creator.Individual, toolbox.randuni_1, NPARS)
     toolbox.register("populationCreator", tools.initRepeat, list, toolbox.individualCreator)# create the population operator to generate a list of individuals:
+    if not cxbin:
+        toolbox.register("mate", tools.cxTwoPoint)
+    else:
+        toolbox.register("mate", tools.cxSimulatedBinary,eta=etacxbin)
 
-    toolbox.register("mate", tools.cxTwoPoint)
     toolbox.decorate("mate", checkBounds(1))
 
     #if genetic:
-    toolbox.register("select", tools.selTournament, tournsize=3)# Tournament selection with tournament size of 3:
+    toolbox.register("select", tools.selTournament, tournsize=TOURNSIZE)# Tournament selection with tournament size of 3:
         
     #mutation
     #make the mutation decrease over time, both reducing sigma and the mutation probability
